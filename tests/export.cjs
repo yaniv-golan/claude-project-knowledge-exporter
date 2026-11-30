@@ -61,7 +61,24 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     requests.push(p + url.search);
     if (p === '/api/organizations') return json([{uuid:wrong},{uuid:org}]);
     if (p === '/api/organizations/' + wrong + '/projects/' + project) return route.fulfill({status:404});
-    if (p === base) return json({uuid:project,name:'בדיקה', docs_count:55, files_count:2});
+    if (p === base) return json({uuid:project,name:'בדיקה', docs_count:55, files_count:2,
+      prompt_template:scenario === 'empty-settings' ? null : 'Keep instructions verbatim.\n'});
+    if (p === '/api/organizations/' + org + '/memory' && url.searchParams.get('project_uuid') === project) {
+      if (scenario === 'unavailable-settings') return json({project_uuid:wrong,memory:'UNRELATED-CANARY'});
+      return json({memory:scenario === 'empty-settings' ? null : 'Project memory.\n'});
+    }
+    if (p === '/api/organizations/' + org + '/cowork/scheduled_tasks') {
+      if (scenario === 'unavailable-settings') return route.fulfill({status:403});
+      const foreign = {id:'other-task',name:'UNRELATED-CANARY',project_uuid:wrong};
+      if (scenario === 'empty-settings') return json({data:[foreign]});
+      if (!url.search) return json({data:[foreign],has_more:true,next_cursor:'two'});
+      assert.equal(url.searchParams.get('cursor'),'two');
+      return json({data:[{id:'example-task',name:'Weekly digest',enabled:true,cron_expression:'0 8 * * 1',
+        chat_project_id:'claude_proj_01NDUk2WyhfY82Uf8Lz8N3MR', job_config:{ccr:{
+          events:[{data:{message:{role:'user',content:'Summarize the week.'}}}],
+          session_context:{model:'example-model',mcp_config:{private:'UNRELATED-CANARY'}}
+        }}}]});
+    }
     if (p === base + '/docs') {
       if (scenario === 'unknown') return json({mystery:docs});
       if (scenario === 'loop') return json({docs:[], next_page:'again'});
@@ -146,14 +163,35 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     const download = page.waitForEvent('download');
     await link.click({timeout:15000});
     const zip = path.join(temp,scenario + '.zip');
-    await (await download).saveAs(zip);
+    const savedDownload = await download;
+    await savedDownload.saveAs(zip);
+    const full = ['normal','ambiguous','empty-settings'].includes(scenario);
+    assert.match(savedDownload.suggestedFilename(),full ? /^בדיקה - Backup - \d{4}-\d{2}-\d{2}\.zip$/ : /^בדיקה - Partial Backup - \d{4}-\d{2}-\d{2}\.zip$/);
+    assert.ok(!(await fs.readFile(zip)).includes(Buffer.from('UNRELATED-CANARY')));
     const m = JSON.parse(execFileSync('unzip',['-p',zip,'manifest.json']));
-    assert.equal(m.status,['normal','ambiguous'].includes(scenario) ? 'count-matched' : 'partial');
+    assert.equal(m.status,full ? 'count-matched' : 'partial');
+    const member = name => execFileSync('unzip',['-p',zip,'project/' + name],{encoding:'utf8'});
+    if (scenario === 'empty-settings') {
+      assert.ok(Object.values(m.sections).every(section => section.status === 'empty'));
+    } else {
+      assert.equal(member('instructions.md'),'Keep instructions verbatim.\n');
+      if (scenario === 'unavailable-settings') {
+        assert.equal(m.sections.Memory.status,'unavailable');
+        assert.equal(m.sections['Scheduled tasks'].status,'unavailable');
+      } else {
+        assert.equal(member('memory.md'),'Project memory.\n');
+        const tasks = JSON.parse(member('scheduled-tasks.json'));
+        assert.equal(tasks.length,1);
+        assert.equal(tasks[0].name,'Weekly digest');
+        assert.deepEqual(tasks[0].prompts,['Summarize the week.']);
+        assert.equal(tasks[0].cron_expression,'0 8 * * 1');
+      }
+    }
     const verify = () => execFileSync('python3',[path.join(root,'tools','verify.py'),zip,'--expected','57'],{stdio:'pipe'});
     await dialog.getByRole('button',{name:'Close'}).click();
     await page.locator('dialog').waitFor({state:'detached'});
     await page.getByRole('button',{name:'View files'}).click();
-    if (['normal','ambiguous'].includes(scenario)) {
+    if (full) {
       verify();
       assert.equal(m.items.length,57);
       assert.equal(m.items[0].name,docs[0].file_name);
@@ -192,7 +230,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     assert.equal(decodeURIComponent(bookmark.slice('javascript:'.length)),await fs.readFile(path.join(root,'claude_project_export_script.js'),'utf8'));
     await page.close();
     await run(browser,bookmark,temp,'normal','/cowork/project/');
-    for (const scenario of ['normal','missing','count','unknown','loop','foreign','cancel','cancel-running','ambiguous']) await run(browser,bookmark,temp,scenario);
+    for (const scenario of ['normal','missing','count','unknown','loop','foreign','cancel','cancel-running','ambiguous','empty-settings','unavailable-settings']) await run(browser,bookmark,temp,scenario);
   } finally {
     await browser.close();
     await fs.rm(temp,{recursive:true,force:true});

@@ -1,6 +1,6 @@
 # Claude Project Knowledge Exporter
 
-Back up the Context files from a classic Claude project at `claude.ai/project/<uuid>` or `claude.ai/cowork/project/<uuid>` into one ZIP. The bookmarklet runs on demand in your signed-in Claude tab. This fork replaces the exporter originally published by [withLinda](https://github.com/withLinda/claude-project-knowledge-exporter).
+Back up the Context files, instructions, memory, and scheduled task definitions from a classic Claude project at `claude.ai/project/<uuid>` or `claude.ai/cowork/project/<uuid>` into one ZIP. The bookmarklet runs on demand in your signed-in Claude tab. This fork replaces the exporter originally published by [withLinda](https://github.com/withLinda/claude-project-knowledge-exporter).
 
 ## Install and export
 
@@ -12,7 +12,7 @@ Back up the Context files from a classic Claude project at `claude.ai/project/<u
 5. In the saved ZIP, open `manifest.json` and compare the inventory with the Context list. Each item's outputs have a path, representation, byte length and SHA-256 digest. The optional local verifier checks the ZIP, counts and payload hashes with Python 3.
 
 ```sh
-python3 tools/verify.py ~/Downloads/my-project-count-matched.zip --expected 57
+python3 tools/verify.py "$HOME/Downloads/My Project - Backup - 2026-12-01.zip" --expected 57
 ```
 
 The verifier exits unsuccessfully for a partial export, a damaged archive or a count mismatch. These hashes check consistency within the downloaded archive. To establish that a served file is byte-identical to a pre-upload original, compare its digest with that original.
@@ -27,11 +27,16 @@ The verifier exits unsuccessfully for a partial export, a damaged archive or a c
 | `extracted-text` output | A text representation of an upload or a document of uncertain original format. A text-only substitute marks the archive partial. |
 | `documents.json` | The document records returned by Claude, with their text and metadata. |
 | `overview.md` | A combined reading copy of available text entries. |
+| `project/instructions.md` | The project's custom instructions, verbatim. |
+| `project/memory.md` | The current project memory text returned by Claude. |
+| `project/scheduled-tasks.json` | Project-linked tasks with their names, user prompts, cron schedules, enabled state, model and next run where available. |
 | `manifest.json` | Expected and observed counts, project ID, members, checksums, and per-item or inventory problems. |
 
 The exporter reads both document and file inventories and follows recognized continuation fields. It checks the project ID on the owning workspace, compares counts with server metadata when supplied, and joins records only when identifiers agree. An unsupported response or an inaccessible original is reported in the manifest. Linked sources that Claude omits from both endpoints can only be detected by reconciliation with Context. Matching counts alone cannot prove matching identities.
 
-This version targets classic projects. Newer projects opened under `/code` use a different interface. Chat history, memory, instructions, and scheduled tasks are outside the scope of a Context backup. The archive is assembled in browser memory using uncompressed ZIP32, so very large projects can exceed browser or ZIP limits. If the API changes or Claude blocks a download or redirect, check the partial manifest.
+This version targets classic projects. Newer projects opened under `/code` use a different interface. The manifest records each project section as included, empty, or unavailable. Empty sections have no ZIP member. An unavailable section marks the backup partial while preserving recovered Context files. The filename uses the local date, for example `My Project - Backup - 2026-12-01.zip` or `My Project - Partial Backup - 2026-12-01.zip`.
+
+The exporter requests project-specific memory. Claude lists Cowork scheduled tasks at workspace scope, so the exporter filters the response in memory by project UUID or its encoded task identifier. Only matching task definitions are archived. Restoring a schedule requires creating it separately. Run history, account memory, connector credentials, and server-generated system prompts are outside the export. The archive is assembled in browser memory using uncompressed ZIP32, so very large projects can exceed browser or ZIP limits. If the API changes or Claude blocks a download or redirect, check the partial manifest.
 
 ## Privacy and installation integrity
 

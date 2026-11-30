@@ -16,28 +16,41 @@ def verify(path, expected):
         if len(set(names)) != len(names):
             raise ValueError('Duplicate archive member names')
         m = json.loads(archive.read('manifest.json'))
-        if m['version'] != 1:
+        if m['version'] not in (1, 2):
             raise ValueError('Unsupported manifest version')
         entries = m['items']
         issues = list(m['issues'])
         if m['expected'] != expected or m['inventoried'] != len(entries) or len(entries) != expected:
             issues.append('Inventory count mismatch')
         used = set()
+        def check_member(output, prefix):
+            key = output['path']
+            if key in used or not key.startswith(prefix):
+                raise ValueError(f'Invalid member reference {key!r}')
+            used.add(key)
+            with archive.open(key) as entry:
+                digest = hashlib.sha256()
+                for block in iter(lambda: entry.read(1048576), b''):
+                    digest.update(block)
+            if digest.hexdigest() != output['sha256'] or archive.getinfo(key).file_size != output['bytes']:
+                raise ValueError(f'Content mismatch for {key!r}')
+
         for item in entries:
             if not item['outputs'] or item.get('fileError'):
                 issues.append(f"Incomplete item {item['name']!r}")
             for output in item['outputs']:
-                key = output['path']
-                if key in used or not key.startswith('files/'):
-                    raise ValueError(f'Invalid member reference {key!r}')
-                used.add(key)
-                with archive.open(key) as entry:
-                    digest = hashlib.sha256()
-                    for block in iter(lambda: entry.read(1048576), b''):
-                        digest.update(block)
-                if digest.hexdigest() != output['sha256'] or archive.getinfo(key).file_size != output['bytes']:
-                    raise ValueError(f'Content mismatch for {key!r}')
-        if used != {n for n in names if n.startswith('files/')}:
+                check_member(output, 'files/')
+        if m['version'] == 2:
+            for label, filename in [('Instructions', 'instructions.md'), ('Memory', 'memory.md'),
+                                    ('Scheduled tasks', 'scheduled-tasks.json')]:
+                section = m['sections'][label]
+                if section['status'] == 'included':
+                    if section['output']['path'] != 'project/' + filename:
+                        raise ValueError(f'Unexpected member for {label}')
+                    check_member(section['output'], 'project/')
+                elif section['status'] != 'empty':
+                    issues.append(f'{label} unavailable')
+        if used != {n for n in names if n.startswith(('files/', 'project/'))}:
             raise ValueError('Manifest and archived payloads disagree')
         print(f"{len(entries)} inventory entries, {len(used)} verified payloads")
         print(dict(Counter(o['kind'] for item in entries for o in item['outputs'])))

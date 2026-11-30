@@ -213,9 +213,10 @@ void (async function exportProject() {
       count += rows.length;
       if (Array.isArray(page)) return;
       total = page.total_count ?? page.total ?? total;
-      const next = page.next_url ?? page.next ?? page.next_page ?? page.next_cursor;
+      const paging = page.pagination ?? page;
+      const next = paging.next_url ?? paging.next ?? paging.next_page ?? paging.next_cursor;
       if (next == null || next === '') {
-        if (page.has_more || page.has_next_page || (total != null && Number(total) !== count)) {
+        if (paging.has_more || paging.has_next_page || (total != null && Number(total) !== count)) {
           throw Error('Inventory ended before its declared end');
         }
         return;
@@ -227,7 +228,7 @@ void (async function exportProject() {
         if (url.origin !== origin || url.pathname !== path) throw Error('Unexpected next-page location');
       } else {
         url = new URL(path, origin);
-        url.searchParams.set(page.next_cursor != null ? 'cursor' : 'page', value);
+        url.searchParams.set(paging.next_cursor != null ? 'cursor' : 'page', value);
       }
     }
   }
@@ -318,6 +319,92 @@ void (async function exportProject() {
     return new Blob([...local, ...directory, end], {type: 'application/zip'});
   }
 
+  async function archiveMember(entries, path, bytes) {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const sha256 = Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
+    entries.push([path, bytes]);
+    return {path, bytes: bytes.length, sha256};
+  }
+
+  // Cowork returns chat_project_id as a fixed-width base58 rendering of the UUID.
+  function scheduledProjectId() {
+    const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    let value = BigInt('0x' + project.replaceAll('-', ''));
+    let digits = '';
+    while (value > 0n) {
+      digits = alphabet[Number(value % 58n)] + digits;
+      value /= 58n;
+    }
+    return 'claude_proj_01' + digits.padStart(22, '1');
+  }
+
+  async function scheduledTasks(org) {
+    const encoded = scheduledProjectId();
+    const tasks = [];
+    const seen = new Set();
+    await list('/api/organizations/' + org + '/cowork/scheduled_tasks', 'tasks', row => {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) throw Error('Unexpected task record');
+      const uuid = row.project_uuid, chatId = row.chat_project_id;
+      if (uuid !== project && chatId !== encoded) return;
+      if ((uuid != null && uuid !== project) || (chatId != null && chatId !== encoded)) {
+        throw Error('Inconsistent project identifiers');
+      }
+      if (typeof row.id !== 'string' || seen.has(row.id)) throw Error('Missing or repeated task identifier');
+      seen.add(row.id);
+      const ccr = row.job_config?.ccr;
+      const messages = (ccr?.events ?? []).map(event => event?.data?.message)
+        .filter(message => message?.role === 'user').map(message => message.content);
+      const prompts = messages.length ? messages : typeof row.prompt === 'string' ? [row.prompt] : [];
+      tasks.push({
+        id: row.id, name: row.name ?? ccr?.title ?? null, prompts,
+        enabled: row.enabled ?? false, cron_expression: row.cron_expression ?? null,
+        timezone: row.timezone ?? row.time_zone ?? (row.cron_expression ? 'UTC' : null), model: ccr?.session_context?.model ?? row.model ?? null,
+        next_run_at: row.next_run_at ?? null
+      });
+    });
+    return tasks;
+  }
+
+  async function projectSections(org, info, entries, issues) {
+    const sections = {};
+    async function collect(key, filename, load) {
+      try {
+        const value = await load();
+        if (value === null || value === '' || (key === 'Scheduled tasks' && Array.isArray(value) && !value.length)) {
+          sections[key] = {status:'empty'};
+          return;
+        }
+        if (typeof value !== 'string' && !(key === 'Scheduled tasks' && Array.isArray(value))) throw Error('Unrecognized response');
+        const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+        const output = await archiveMember(entries, filename, enc.encode(text));
+        sections[key] = {status:'included', output};
+        if (Array.isArray(value)) sections[key].count = value.length;
+      } catch (err) {
+        if (cancel.signal.aborted) throw err;
+        sections[key] = {status:'unavailable'};
+        issues.push(key + ': ' + err.message);
+      }
+    }
+    phase.textContent = 'Reading project settings';
+    await collect('Instructions', 'project/instructions.md', () => info.prompt_template);
+    await collect('Memory', 'project/memory.md', async () => {
+      const memory = await (await read('/api/organizations/' + org + '/memory?project_uuid=' + project)).json();
+      if (memory?.project_uuid != null && memory.project_uuid !== project) throw Error('Memory belongs to another project');
+      if (!memory || typeof memory !== 'object' || 'conversations_memory' in memory || 'project_memories' in memory) {
+        throw Error('Expected a project memory response');
+      }
+      if (memory.memory !== null && typeof memory.memory !== 'string') throw Error('Unrecognized memory response');
+      return memory.memory;
+    });
+    phase.textContent = 'Reading scheduled tasks';
+    await collect('Scheduled tasks', 'project/scheduled-tasks.json', async () => {
+      const tasks = await scheduledTasks(org);
+      if (tasks.some(task => !task.prompts.length)) issues.push('Scheduled tasks: some task prompts were unavailable');
+      return tasks;
+    });
+    return sections;
+  }
+
   async function fileBytes(row, name, org) {
     const id = row.file_uuid ?? row.uuid ?? row.id;
     if (!validId.test(id)) throw Error('Missing or invalid file UUID');
@@ -405,10 +492,7 @@ void (async function exportProject() {
       current.dir = 'auto';
       async function add(bytes, filename, kind) {
         const output = dir + filename;
-        const hash = await crypto.subtle.digest('SHA-256', bytes);
-        const sha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
-        entries.push([output, bytes]);
-        item.outputs.push({path: output, kind, bytes: bytes.length, sha256});
+        item.outputs.push({...await archiveMember(entries, output, bytes), kind});
       }
       if (files) {
         try {
@@ -431,23 +515,27 @@ void (async function exportProject() {
         issues.push('Item ' + number + ': ' + (item.fileError || (item.outputs.length ? 'text representation only' : 'missing content')));
       }
     }
-    const manifest = {version: 1, project, name, exportedAt: new Date().toISOString(), expected,
+    tally.textContent = '';
+    current.textContent = '';
+    progress.removeAttribute('value');
+    const sections = await projectSections(org, info, entries, issues);
+    const now = new Date();
+    const manifest = {version: 2, project, name, exportedAt: now.toISOString(), sections, expected,
       inventoried: items.length, status: issues.length ? 'partial' : 'count-matched', issues, items};
     entries.push(['manifest.json', enc.encode(JSON.stringify(manifest, null, 2))]);
     const documents = Array.from(records.values(), rec => rec.docs).filter(Boolean);
     entries.push(['documents.json', enc.encode(JSON.stringify(documents, null, 2))]);
     if (overview.length) entries.push(['overview.md', enc.encode(overview.join('\n\n---\n\n'))]);
     phase.textContent = 'Building ZIP';
-    tally.textContent = '';
-    current.textContent = '';
-    progress.removeAttribute('value');
     await new Promise(resolve => setTimeout(resolve, 0));
     const archive = await zip(entries);
     cancel.signal.throwIfAborted();
     downloadUrl = URL.createObjectURL(archive);
     const link = document.createElement('a');
     link.href = downloadUrl;
-    link.download = leaf(String(name)) + '-' + manifest.status + '.zip';
+    const date = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'),
+      String(now.getDate()).padStart(2, '0')].join('-');
+    link.download = leaf(String(name)) + (issues.length ? ' - Partial Backup - ' : ' - Backup - ') + date + '.zip';
     link.textContent = 'Download ZIP';
     link.className = 'primary';
     footer.append(link);
@@ -459,6 +547,9 @@ void (async function exportProject() {
     element('strong', archiveInfo, link.download);
     const size = archive.size < 1048576 ? Math.ceil(archive.size / 1024) + ' KB' : (archive.size / 1048576).toFixed(1) + ' MB';
     element('small', archiveInfo, 'ZIP archive · ' + size);
+    const included = Object.entries(sections).filter(([,section]) => section.status === 'included')
+      .map(([label, section]) => section.count ? label + ' (' + section.count + ')' : label);
+    if (included.length) element('small', archiveInfo, included.join(' · '));
     if (issues.length) {
       const details = element('details', main);
       element('summary', details, 'Review ' + issues.length + (issues.length === 1 ? ' issue' : ' issues'));
