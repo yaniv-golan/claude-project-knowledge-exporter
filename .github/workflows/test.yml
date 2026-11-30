@@ -10,4 +10,9 @@ jobs:
         with:
           persist-credentials: false
       - run: npm install --prefix "$RUNNER_TEMP/export-tests" --ignore-scripts playwright@1.56.1
-      - run: PLAYWRIGHT_PATH="$RUNNER_TEMP/export-tests/node_modules/playwright" CHROME_BIN="$(command -v google-chrome)" node tests/export.cjs
+      - run: EXPORT_UI_SCREENSHOTS="$RUNNER_TEMP/mock-export-ui" PLAYWRIGHT_PATH="$RUNNER_TEMP/export-tests/node_modules/playwright" CHROME_BIN="$(command -v google-chrome)" node tests/export.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-dialog-previews
+          path: ${{ runner.temp }}/mock-export-ui/*.png
+          retention-days: 3

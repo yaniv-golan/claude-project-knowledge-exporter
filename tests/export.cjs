@@ -27,6 +27,17 @@ const files = [
 async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
   const projectPath = prefix + project;
   const page = await browser.newPage({acceptDownloads:true});
+  const capture = scenario === 'normal' && prefix === '/cowork/project/';
+  let resume;
+  const gate = new Promise(resolve => {resume = resolve;});
+  if (capture) await page.emulateMedia({colorScheme:'dark'});
+  if (scenario === 'missing') await page.setViewportSize({width:360,height:640});
+  async function snapshot(state) {
+    const dir = process.env.EXPORT_UI_SCREENSHOTS;
+    if (!dir) return;
+    await fs.mkdir(dir,{recursive:true});
+    await page.screenshot({path:path.join(dir,state + '.png')});
+  }
   const requests = [];
   const unexpected = [];
   const errors = [];
@@ -39,7 +50,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
       unexpected.push(req.url());
       return route.abort();
     }
-    if (p === projectPath) return route.fulfill({contentType:'text/html',body:'<title>Test</title>'});
+    if (p === projectPath) return route.fulfill({contentType:'text/html',body:'<title>Project</title><style>*{margin:0;padding:0;border:0}dialog{inset:0 auto auto 0}body{font:16px system-ui;color:#d6d4cf;background:#292925;padding:32px}h1{margin:40px 0}p{margin:12px 0}</style><main><p>Projects</p><h1>Sample workspace</h1><p>Context files</p><button>View files</button></main>'});
     requests.push(p + url.search);
     if (p === '/api/organizations') return json([{uuid:wrong},{uuid:org}]);
     if (p === '/api/organizations/' + wrong + '/projects/' + project) return route.fulfill({status:404});
@@ -56,6 +67,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
       return json(files);
     }
     if (p === '/api/organizations/' + org + '/files/' + id(61) + '/contents') {
+      if (capture || scenario === 'cancel-running') await gate;
       if (scenario === 'missing') return route.fulfill({status:403});
       return route.fulfill({body:binary,contentType:'application/octet-stream'});
     }
@@ -65,7 +77,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     return route.abort();
   });
   await page.goto(origin + projectPath);
-  page.on('dialog', dialog => scenario === 'cancel' ? dialog.dismiss() : dialog.accept(scenario === 'count' ? '58' : '57'));
+
   // A clicked javascript: link exercises the exact URL carried by the installer's bookmark.
   await page.evaluate(href => {
     const a = document.createElement('a');
@@ -74,11 +86,51 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     document.body.append(a);
   }, bookmark);
   await page.getByText('Run test bookmark').click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.evaluate(d => d.matches(':modal')),true);
+  if (capture) await snapshot('setup-dark');
   if (scenario === 'cancel') {
+    await dialog.getByRole('button',{name:'Cancel'}).click();
+    await dialog.waitFor({state:'detached'});
     assert.equal(requests.length,0);
     assert.equal(await page.locator('dialog').count(),0);
   } else {
-    const link = page.getByRole('link',{name:'Download ZIP'});
+    await dialog.getByLabel('Files in Context').fill(scenario === 'count' ? '58' : '57');
+    await dialog.getByRole('button',{name:'Start backup'}).click();
+    if (capture || scenario === 'cancel-running') {
+      await dialog.getByText('data.bin',{exact:true}).waitFor();
+      const bar = dialog.getByRole('progressbar');
+      assert.equal(await bar.evaluate(b => b.value),56);
+      assert.equal(await bar.evaluate(b => b.max),57);
+      const bounds = await dialog.boundingBox();
+      const viewport = page.viewportSize();
+      assert.ok(Math.abs(bounds.x * 2 + bounds.width - viewport.width) <= 2);
+      assert.ok(Math.abs(bounds.y * 2 + bounds.height - viewport.height) <= 2);
+      assert.ok(await dialog.evaluate(d => !['transparent','rgba(0, 0, 0, 0)'].includes(getComputedStyle(d,'::backdrop').backgroundColor)));
+      if (capture) await snapshot('progress-dark');
+      if (scenario === 'cancel-running') {
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({state:'detached'});
+        resume();
+        await page.getByRole('button',{name:'View files'}).click();
+        await page.close();
+        console.log('pass:',prefix,scenario);
+        return;
+      }
+      resume();
+    }
+    const link = dialog.getByRole('link',{name:'Download ZIP'});
+    await link.waitFor();
+    const closeBox = await dialog.getByRole('button',{name:'Close'}).boundingBox();
+    const linkBox = await link.boundingBox();
+    assert.ok(linkBox.x >= closeBox.x + closeBox.width + 6 || linkBox.y >= closeBox.y + closeBox.height + 6);
+    if (capture) await snapshot('ready-dark');
+    if (scenario === 'missing') {
+      await dialog.getByText('Partial backup ready').waitFor();
+      await dialog.locator('summary').click();
+      assert.ok(await dialog.locator('li').count() >= 2);
+      await snapshot('partial-mobile');
+    }
     const download = page.waitForEvent('download');
     await link.click({timeout:15000});
     const zip = path.join(temp,scenario + '.zip');
@@ -86,6 +138,9 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     const m = JSON.parse(execFileSync('unzip',['-p',zip,'manifest.json']));
     assert.equal(m.status,scenario === 'normal' ? 'count-matched' : 'partial');
     const verify = () => execFileSync('python3',[path.join(root,'tools','verify.py'),zip,'--expected','57'],{stdio:'pipe'});
+    await dialog.getByRole('button',{name:'Close'}).click();
+    await dialog.waitFor({state:'detached'});
+    await page.getByRole('button',{name:'View files'}).click();
     if (scenario === 'normal') {
       verify();
       assert.equal(m.items.length,57);
@@ -125,7 +180,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     assert.equal(decodeURIComponent(bookmark.slice('javascript:'.length)),await fs.readFile(path.join(root,'claude_project_export_script.js'),'utf8'));
     await page.close();
     await run(browser,bookmark,temp,'normal','/cowork/project/');
-    for (const scenario of ['normal','missing','count','unknown','loop','foreign','cancel']) await run(browser,bookmark,temp,scenario);
+    for (const scenario of ['normal','missing','count','unknown','loop','foreign','cancel','cancel-running']) await run(browser,bookmark,temp,scenario);
   } finally {
     await browser.close();
     await fs.rm(temp,{recursive:true,force:true});

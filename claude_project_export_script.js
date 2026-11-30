@@ -9,31 +9,142 @@ void (async function exportProject() {
     return;
   }
 
-  // The user supplies an independent inventory count from the Context panel.
-  const input = prompt('How many files does the Context panel show? Enter its count, or Cancel.');
-  if (input === null) return;
-  if (!/^\d+$/.test(input.trim()) || !Number.isSafeInteger(Number(input))) {
-    alert('Expected a whole number. Run the exporter again to retry.');
-    return;
-  }
-  const expected = Number(input);
-  const panel = document.createElement('dialog');
-  const status = document.createElement('p');
-  status.setAttribute('role', 'status');
-  const close = document.createElement('button');
-  close.textContent = 'Close';
-  panel.append(status, close);
-  document.body.append(panel);
-  panel.showModal();
   const cancel = new AbortController();
+  const host = document.createElement('div');
+  const shadow = host.attachShadow({mode: 'open'});
+  // Shadow styles keep the dialog and its backdrop independent of Claude's resets.
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(`
+    :host { all:initial }
+    *,*::before,*::after { box-sizing:border-box }
+    dialog {
+      --paper:#fffefa; --ink:#222823; --muted:#566057; --line:#d4dad0; --well:#eef2eb;
+      --accent:#246246; --on-accent:white; --warn:#86470b; --bad:#96392e;
+      color-scheme:light; position:fixed; inset:0; margin:auto; width:min(440px,calc(100vw - 32px));
+      max-height:calc(100dvh - 32px); overflow:auto; padding:0; color:var(--ink);
+      background:var(--paper); border:1px solid var(--line); border-radius:18px;
+      box-shadow:0 24px 90px #0006,0 4px 20px #0002; font:15px/1.45 system-ui,sans-serif;
+      text-align:start; direction:ltr;
+    }
+    dialog::backdrop { background:rgba(16,20,17,.62); backdrop-filter:blur(3px) }
+    @media(prefers-color-scheme:dark) {
+      dialog { color-scheme:dark; --paper:#252925; --ink:#f4f4ec; --muted:#bcc5bb; --line:#4a524a;
+        --well:#303830; --accent:#a0d7af; --on-accent:#14291a; --warn:#f1bc7e; --bad:#ffb2a3 }
+    }
+    main { padding:26px 28px 22px }
+    h2 { font-size:23px; letter-spacing:-.035em; line-height:1.2; margin:0 }
+    p { margin:8px 0 0; color:var(--muted); overflow-wrap:anywhere }
+    form,.meter,.archive { margin-top:22px }
+    label { display:block; margin-bottom:6px; font-weight:600 }
+    input { width:9ch; padding:8px 10px; font:inherit; color:var(--ink); background:var(--paper);
+      border:1px solid var(--line); border-radius:8px }
+    .meterline { display:flex; gap:12px; justify-content:space-between; font-variant-numeric:tabular-nums }
+    .meterline span:last-child { white-space:nowrap; color:var(--muted) }
+    progress { width:100%; height:8px; display:block; margin:10px 0; border:none; border-radius:8px;
+      accent-color:var(--accent); overflow:hidden; background:var(--well) }
+    progress::-webkit-progress-bar { background:var(--well) }
+    progress::-webkit-progress-value { background:var(--accent); border-radius:8px }
+    progress::-moz-progress-bar { background:var(--accent) }
+    progress:indeterminate { background:repeating-linear-gradient(110deg,var(--well) 0 12px,var(--line) 12px 24px); animation:slide 1s linear infinite }
+    progress:indeterminate::-webkit-progress-bar { background:transparent }
+    @keyframes slide { to { background-position:51px 0 } }
+    @media(prefers-reduced-motion:reduce) { progress { animation:none!important } }
+    .filename { color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:1.45em }
+    .archive { background:var(--well); padding:12px 14px; border-radius:9px; overflow-wrap:anywhere }
+    .archive small { display:block; color:var(--muted); margin-top:3px }
+    details { margin-top:14px; color:var(--warn) }
+    summary { cursor:pointer; font-weight:600 }
+    ul { max-height:8em; overflow:auto; padding-inline-start:22px; overflow-wrap:anywhere }
+    footer { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; padding:16px 28px; border-top:1px solid var(--line) }
+    button,a { display:inline-flex; align-items:center; justify-content:center; min-height:42px; padding:8px 16px;
+      font:600 14px/1.4 system-ui,sans-serif; border:1px solid var(--line); border-radius:9px;
+      background:transparent; color:var(--ink); text-decoration:none; cursor:pointer }
+    button:hover,a:hover { filter:brightness(.91); background:var(--well) }
+    .primary,.primary:hover { background:var(--accent); border-color:var(--accent); color:var(--on-accent) }
+    :focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+    [hidden] { display:none!important }
+    @media(max-width:380px) { main { padding:20px } footer { padding:14px 20px } }
+  `);
+  shadow.adoptedStyleSheets = [sheet];
+  function element(tag, parent, text) {
+    const node = document.createElement(tag);
+    parent.append(node);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  const panel = element('dialog', shadow);
+  const main = element('main', panel);
+  const heading = element('h2', main, 'Back up project files');
+  heading.id = 'backup-title';
+  panel.setAttribute('aria-labelledby', heading.id);
+  const status = element('p', main, 'Use the file count in Context to check the backup.');
+  status.setAttribute('role', 'status');
+  const form = element('form', main);
+  form.id = 'backup-count';
+  const label = element('label', form, 'Files in Context');
+  const input = element('input', form);
+  input.id = 'expected-count';
+  label.htmlFor = input.id;
+  input.type = 'text';
+  input.inputMode = 'numeric';
+  input.pattern = '[0-9]+';
+  input.required = true;
+  input.autofocus = true;
+
+  const meter = element('section', main);
+  meter.className = 'meter';
+  meter.hidden = true;
+  const meterLine = element('div', meter);
+  meterLine.className = 'meterline';
+  const phase = element('strong', meterLine);
+  const tally = element('span', meterLine);
+  const progress = element('progress', meter);
+  progress.setAttribute('aria-label', 'Backup progress');
+  const current = element('div', meter);
+  current.className = 'filename';
+  const footer = element('footer', panel);
+  const close = element('button', footer, 'Cancel');
+  const start = element('button', footer, 'Start backup');
+  start.className = 'primary';
+  start.type = 'submit';
+  start.setAttribute('form', form.id);
+  document.body.append(host);
   let downloadUrl;
   panel.addEventListener('close', () => {
     cancel.abort();
     if (downloadUrl) URL.revokeObjectURL(downloadUrl);
-    panel.remove();
-  }, {once: true});
+    host.remove();
+  }, {once:true});
   close.onclick = () => panel.close();
 
+  const expected = await new Promise(resolve => {
+    panel.addEventListener('close', () => resolve(null), {once:true});
+    form.onsubmit = event => {
+      event.preventDefault();
+      const count = Number(input.value);
+      if (!Number.isSafeInteger(count)) {
+        input.setCustomValidity('Enter a smaller whole number.');
+        input.reportValidity();
+        return;
+      }
+      resolve(count);
+    };
+    input.oninput = () => input.setCustomValidity('');
+    panel.showModal();
+  });
+  if (expected === null) return;
+  form.remove();
+  start.remove();
+  close.focus();
+  meter.hidden = false;
+  heading.textContent = 'Backing up files';
+  phase.textContent = 'Finding project';
+  function finish(title, message) {
+    meter.hidden = true;
+    heading.textContent = title;
+    status.textContent = message;
+    close.textContent = 'Close';
+  }
   // All network access goes through this same-origin, read-only operation.
   async function read(path) {
     const url = new URL(path, origin);
@@ -119,7 +230,7 @@ void (async function exportProject() {
   }
 
   // ZIP32, stored entries, UTF-8 names. Reject overflow before writing any archive.
-  function zip(entries) {
+  async function zip(entries) {
     const table = Uint32Array.from({length: 256}, (_, n) => {
       for (let i = 0; i < 8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
       return n;
@@ -127,10 +238,19 @@ void (async function exportProject() {
     const local = [], directory = [];
     let offset = 0, centralSize = 0;
     if (entries.length >= 65535) throw Error('Too many ZIP entries');
+    let lastYield = performance.now();
     for (const [path, bytes] of entries) {
       const name = enc.encode(path);
       let crc = 0xffffffff;
-      for (const byte of bytes) crc = (crc >>> 8) ^ table[(crc ^ byte) & 255];
+      for (let position = 0; position < bytes.length; position += 262144) {
+        const end = Math.min(bytes.length, position + 262144);
+        for (let i = position; i < end; i++) crc = (crc >>> 8) ^ table[(crc ^ bytes[i]) & 255];
+        if (performance.now() - lastYield > 32) {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          cancel.signal.throwIfAborted();
+          lastYield = performance.now();
+        }
+      }
       const header = new Uint8Array(30);
       const h = new DataView(header.buffer);
       h.setUint32(0, 0x04034b50, true);
@@ -193,11 +313,13 @@ void (async function exportProject() {
   }
 
   try {
-    status.textContent = 'Reading project inventory…';
+    status.textContent = 'Looking up the project in your workspace.';
     const {org, path, name, info} = await findProject();
+    status.textContent = String(name);
     const records = new Map();
     const issues = [];
     for (const source of ['docs', 'files']) {
+      phase.textContent = source === 'docs' ? 'Listing documents' : 'Listing uploads';
       try {
         let returned = 0;
         await list(path + '/' + source, source, row => {
@@ -237,7 +359,13 @@ void (async function exportProject() {
       const item = {id: typeof id === 'string' ? id : null, name: label, sources: Object.keys(record), outputs: []};
       if (label !== original) issues.push('Missing name for item ' + number);
       items.push(item);
-      status.textContent = 'Preparing ' + number + ' of ' + records.size + '…';
+      phase.textContent = 'Preparing files';
+      progress.max = records.size;
+      progress.value = number - 1;
+      tally.textContent = (number - 1) + ' / ' + records.size;
+      current.textContent = label;
+      current.title = label;
+      current.dir = 'auto';
       async function add(bytes, filename, kind) {
         const output = dir + filename;
         const hash = await crypto.subtle.digest('SHA-256', bytes);
@@ -272,19 +400,36 @@ void (async function exportProject() {
     const documents = Array.from(records.values(), rec => rec.docs).filter(Boolean);
     entries.push(['documents.json', enc.encode(JSON.stringify(documents, null, 2))]);
     if (overview.length) entries.push(['overview.md', enc.encode(overview.join('\n\n---\n\n'))]);
-    const archive = zip(entries);
+    phase.textContent = 'Building ZIP';
+    tally.textContent = '';
+    current.textContent = '';
+    progress.removeAttribute('value');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const archive = await zip(entries);
     cancel.signal.throwIfAborted();
     downloadUrl = URL.createObjectURL(archive);
     const link = document.createElement('a');
     link.href = downloadUrl;
     link.download = leaf(String(name)) + '-' + manifest.status + '.zip';
     link.textContent = 'Download ZIP';
-    panel.insertBefore(link, close);
-    status.textContent = (issues.length ? 'Partial archive' : 'Archive ready') + ' · ' +
-      items.length + ' inventoried / ' + expected + ' expected. ' +
-      (issues.length ? issues.length + ' issues listed in manifest.json. ' : '') +
-      'Save the ZIP, then verify the downloaded copy.';
+    link.className = 'primary';
+    footer.append(link);
+    const saved = items.filter(item => item.outputs.length > 0).length;
+    finish(issues.length ? 'Partial backup ready' : 'Your backup is ready',
+      saved + ' of ' + expected + ' expected files included.');
+    const archiveInfo = element('div', main);
+    archiveInfo.className = 'archive';
+    element('strong', archiveInfo, link.download);
+    const size = archive.size < 1048576 ? Math.ceil(archive.size / 1024) + ' KB' : (archive.size / 1048576).toFixed(1) + ' MB';
+    element('small', archiveInfo, 'ZIP archive · ' + size);
+    if (issues.length) {
+      const details = element('details', main);
+      element('summary', details, 'Review ' + issues.length + (issues.length === 1 ? ' issue' : ' issues'));
+      const list = element('ul', details);
+      for (const issue of issues) element('li', list, issue);
+    }
+    link.focus();
   } catch (err) {
-    if (!cancel.signal.aborted) status.textContent = 'Export stopped: ' + err.message;
+    if (!cancel.signal.aborted) finish('Backup stopped', err.message);
   }
 })();
