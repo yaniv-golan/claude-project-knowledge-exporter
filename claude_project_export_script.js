@@ -3,9 +3,9 @@ void (async function exportProject() {
   const origin = 'https://claude.ai';
   const uuid = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}';
   const validId = new RegExp('^' + uuid + '$', 'i');
-  const project = location.pathname.match(new RegExp('^/project/(' + uuid + ')/?$', 'i'))?.[1];
+  const project = location.pathname.match(new RegExp('^/(?:cowork/)?project/(' + uuid + ')/?$', 'i'))?.[1];
   if (location.origin !== origin || !project) {
-    alert('Open the main claude.ai/project/<uuid> page. This exporter supports classic projects.');
+    alert('Open your project’s main page at claude.ai/project/<uuid> or claude.ai/cowork/project/<uuid>.');
     return;
   }
 

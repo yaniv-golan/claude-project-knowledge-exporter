@@ -14,7 +14,7 @@ html = f'''<!doctype html>
 a{{display:inline-block;padding:.5rem 1rem;background:#24543a;color:white;border-radius:.4rem}}
 button,textarea{{font:inherit}}textarea{{width:100%;height:5rem}}h1{{line-height:1.15}}</style>
 <h1>Claude Project Knowledge Exporter</h1>
-<p>Drag this link to the bookmarks bar.</p>
+<p>Drag this link to the bookmarks bar. If upgrading, replace the previous bookmark.</p>
 <a id="export" href="{escape(href, quote=True)}">Back up Claude project</a>
 <p>Open your project on claude.ai and click the bookmark. Enter the file count shown in Context.
 When the archive is ready, choose <b>Download ZIP</b>.</p>

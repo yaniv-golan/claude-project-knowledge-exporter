@@ -24,7 +24,8 @@ const files = [
   {file_uuid:id(61), file_name:'data.bin', size_bytes:binary.length}
 ];
 
-async function run(browser, bookmark, temp, scenario) {
+async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
+  const projectPath = prefix + project;
   const page = await browser.newPage({acceptDownloads:true});
   const requests = [];
   const unexpected = [];
@@ -38,7 +39,7 @@ async function run(browser, bookmark, temp, scenario) {
       unexpected.push(req.url());
       return route.abort();
     }
-    if (p.startsWith('/project/')) return route.fulfill({contentType:'text/html',body:'<title>Test</title>'});
+    if (p === projectPath) return route.fulfill({contentType:'text/html',body:'<title>Test</title>'});
     requests.push(p + url.search);
     if (p === '/api/organizations') return json([{uuid:wrong},{uuid:org}]);
     if (p === '/api/organizations/' + wrong + '/projects/' + project) return route.fulfill({status:404});
@@ -63,7 +64,7 @@ async function run(browser, bookmark, temp, scenario) {
     unexpected.push(p);
     return route.abort();
   });
-  await page.goto(origin + '/project/' + project);
+  await page.goto(origin + projectPath);
   page.on('dialog', dialog => scenario === 'cancel' ? dialog.dismiss() : dialog.accept(scenario === 'count' ? '58' : '57'));
   // A clicked javascript: link exercises the exact URL carried by the installer's bookmark.
   await page.evaluate(href => {
@@ -110,7 +111,7 @@ async function run(browser, bookmark, temp, scenario) {
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log('pass:',scenario);
+  console.log('pass:',prefix,scenario);
 }
 
 (async () => {
@@ -123,6 +124,7 @@ async function run(browser, bookmark, temp, scenario) {
     const bookmark = await page.locator('#export').getAttribute('href');
     assert.equal(decodeURIComponent(bookmark.slice('javascript:'.length)),await fs.readFile(path.join(root,'claude_project_export_script.js'),'utf8'));
     await page.close();
+    await run(browser,bookmark,temp,'normal','/cowork/project/');
     for (const scenario of ['normal','missing','count','unknown','loop','foreign','cancel']) await run(browser,bookmark,temp,scenario);
   } finally {
     await browser.close();
