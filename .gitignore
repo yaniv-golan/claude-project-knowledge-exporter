@@ -104,3 +104,10 @@ coverage/
 # Cache
 .cache/
 .parcel-cache/
+# Generated private archives and their extracted payload directories
+*-count-matched.zip
+*-partial.zip
+*-count-matched/
+*-partial/
+/files/
+/backups/

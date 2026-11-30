@@ -10,5 +10,4 @@ jobs:
         with:
           persist-credentials: false
       - run: npm install --prefix "$RUNNER_TEMP/export-tests" --ignore-scripts playwright@1.56.1
-      - run: '"$RUNNER_TEMP/export-tests/node_modules/.bin/playwright" install --with-deps chromium'
-      - run: PLAYWRIGHT_PATH="$RUNNER_TEMP/export-tests/node_modules/playwright" node tests/export.cjs
+      - run: PLAYWRIGHT_PATH="$RUNNER_TEMP/export-tests/node_modules/playwright" CHROME_BIN="$(command -v google-chrome)" node tests/export.cjs
