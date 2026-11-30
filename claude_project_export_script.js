@@ -350,7 +350,9 @@ void (async function exportProject() {
   try {
     status.textContent = 'Looking up the project in your workspace.';
     const {org, path, name, info} = await findProject();
-    status.textContent = String(name) + ' · ' + expected + ' expected';
+    status.replaceChildren();
+    element('bdi', status, String(name));
+    status.append(' · ' + expected + ' expected');
     const records = new Map();
     const issues = [];
     for (const source of ['docs', 'files']) {
@@ -461,7 +463,14 @@ void (async function exportProject() {
       const details = element('details', main);
       element('summary', details, 'Review ' + issues.length + (issues.length === 1 ? ' issue' : ' issues'));
       const list = element('ul', details);
-      for (const issue of issues) element('li', list, issue);
+      for (const issue of issues) {
+        const match = /^Item (\d+): (.*)$/.exec(issue);
+        const line = element('li', list);
+        if (match && items[Number(match[1]) - 1]) {
+          element('bdi', line, items[Number(match[1]) - 1].name);
+          line.append(' — ' + match[2]);
+        } else line.textContent = issue;
+      }
     }
     link.focus();
   } catch (err) {
