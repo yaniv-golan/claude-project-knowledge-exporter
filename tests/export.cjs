@@ -38,6 +38,13 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     await fs.mkdir(dir,{recursive:true});
     await page.screenshot({path:path.join(dir,state + '.png')});
   }
+  const manual = scenario === 'cancel' || scenario === 'ambiguous';
+  const row = number => '<div><span>Context</span><span>' + number + ' files</span><button>Add</button></div>';
+  let context = row(scenario === 'count' ? 58 : 57);
+  if (scenario === 'cancel') context = '<p>There are 99 files in another project.</p>';
+  if (scenario === 'ambiguous') context += row(91);
+  if (scenario === 'unknown') context = '<button aria-label="Context, 57 files">Open</button>';
+  context += '<div hidden>' + row(99) + '</div>';
   const requests = [];
   const unexpected = [];
   const errors = [];
@@ -50,7 +57,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
       unexpected.push(req.url());
       return route.abort();
     }
-    if (p === projectPath) return route.fulfill({contentType:'text/html',body:'<title>Project</title><style>*{margin:0;padding:0;border:0}dialog{inset:0 auto auto 0}body{font:16px system-ui;color:#d6d4cf;background:#292925;padding:32px}h1{margin:40px 0}p{margin:12px 0}</style><main><p>Projects</p><h1>Sample workspace</h1><p>Context files</p><button>View files</button></main>'});
+    if (p === projectPath) return route.fulfill({contentType:'text/html',body:'<title>Project</title><style>*{margin:0;padding:0;border:0}dialog{inset:0 auto auto 0}body{font:16px system-ui;color:#d6d4cf;background:#292925;padding:32px}h1{margin:40px 0}p{margin:12px 0}</style><main><p>Projects</p><h1>Sample workspace</h1>' + context + '<button>View files</button></main>'});
     requests.push(p + url.search);
     if (p === '/api/organizations') return json([{uuid:wrong},{uuid:org}]);
     if (p === '/api/organizations/' + wrong + '/projects/' + project) return route.fulfill({status:404});
@@ -88,15 +95,20 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
   await page.getByText('Run test bookmark').click();
   const dialog = page.getByRole('dialog');
   assert.equal(await dialog.evaluate(d => d.matches(':modal')),true);
-  if (capture) await snapshot('setup-dark');
+  if (scenario === 'ambiguous') await snapshot('fallback');
   if (scenario === 'cancel') {
     await dialog.getByRole('button',{name:'Cancel'}).click();
     await dialog.waitFor({state:'detached'});
     assert.equal(requests.length,0);
     assert.equal(await page.locator('dialog').count(),0);
   } else {
-    await dialog.getByLabel('Files in Context').fill(scenario === 'count' ? '58' : '57');
-    await dialog.getByRole('button',{name:'Start backup'}).click();
+    if (manual) {
+      assert.equal(requests.length,0);
+      await dialog.getByLabel('Files in Context').fill('57');
+      await dialog.getByRole('button',{name:'Start backup'}).click();
+    } else {
+      assert.equal(await dialog.getByLabel('Files in Context').count(),0);
+    }
     if (capture || scenario === 'cancel-running') {
       await dialog.getByText('data.bin',{exact:true}).waitFor();
       const bar = dialog.getByRole('progressbar');
@@ -136,12 +148,12 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     const zip = path.join(temp,scenario + '.zip');
     await (await download).saveAs(zip);
     const m = JSON.parse(execFileSync('unzip',['-p',zip,'manifest.json']));
-    assert.equal(m.status,scenario === 'normal' ? 'count-matched' : 'partial');
+    assert.equal(m.status,['normal','ambiguous'].includes(scenario) ? 'count-matched' : 'partial');
     const verify = () => execFileSync('python3',[path.join(root,'tools','verify.py'),zip,'--expected','57'],{stdio:'pipe'});
     await dialog.getByRole('button',{name:'Close'}).click();
     await dialog.waitFor({state:'detached'});
     await page.getByRole('button',{name:'View files'}).click();
-    if (scenario === 'normal') {
+    if (['normal','ambiguous'].includes(scenario)) {
       verify();
       assert.equal(m.items.length,57);
       assert.equal(m.items[0].name,docs[0].file_name);
@@ -180,7 +192,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     assert.equal(decodeURIComponent(bookmark.slice('javascript:'.length)),await fs.readFile(path.join(root,'claude_project_export_script.js'),'utf8'));
     await page.close();
     await run(browser,bookmark,temp,'normal','/cowork/project/');
-    for (const scenario of ['normal','missing','count','unknown','loop','foreign','cancel','cancel-running']) await run(browser,bookmark,temp,scenario);
+    for (const scenario of ['normal','missing','count','unknown','loop','foreign','cancel','cancel-running','ambiguous']) await run(browser,bookmark,temp,scenario);
   } finally {
     await browser.close();
     await fs.rm(temp,{recursive:true,force:true});

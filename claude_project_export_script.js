@@ -9,6 +9,40 @@ void (async function exportProject() {
     return;
   }
 
+  // Match the compact Context header, including a label/count split across siblings.
+  // Do not derive the expected total from the API response we are trying to check.
+  function visibleContextCount() {
+    const counts = new Set();
+    const header = /^(?:context|project knowledge)\s*[:·(,]?\s*(\d{1,3}(?:,\d{3})+|\d+)\s*files?\s*\)?\s*(?:add)?$/i;
+    function collect(label) {
+      const match = label?.trim().match(header);
+      if (!match) return;
+      const value = Number(match[1].replaceAll(',', ''));
+      if (Number.isSafeInteger(value)) counts.add(value);
+    }
+    function visible(node) {
+      return node instanceof HTMLElement && node.getClientRects().length > 0 &&
+        getComputedStyle(node).visibility === 'visible' && !node.closest('[aria-hidden="true"]');
+    }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (!/^(?:context|project knowledge)/i.test(walker.currentNode.data.trimStart())) continue;
+      let node = walker.currentNode.parentElement;
+      if (!visible(node)) continue;
+      while (node && node !== document.body) {
+        const label = node.innerText?.trim();
+        if (!label || label.length > 100) break;
+        collect(label);
+        node = node.parentElement;
+      }
+    }
+    for (const node of document.querySelectorAll('[aria-label]')) {
+      const label = node.getAttribute('aria-label');
+      if (header.test(label.trim()) && visible(node)) collect(label);
+    }
+    return counts.size === 1 ? counts.values().next().value : null;
+  }
+  const panelCount = visibleContextCount();
   const cancel = new AbortController();
   const host = document.createElement('div');
   const shadow = host.attachShadow({mode: 'open'});
@@ -77,7 +111,7 @@ void (async function exportProject() {
   const heading = element('h2', main, 'Back up project files');
   heading.id = 'backup-title';
   panel.setAttribute('aria-labelledby', heading.id);
-  const status = element('p', main, 'Use the file count in Context to check the backup.');
+  const status = element('p', main, 'Enter the count shown in Context. The page didn’t provide a clear total.');
   status.setAttribute('role', 'status');
   const form = element('form', main);
   form.id = 'backup-count';
@@ -117,7 +151,7 @@ void (async function exportProject() {
   }, {once:true});
   close.onclick = () => panel.close();
 
-  const expected = await new Promise(resolve => {
+  const expected = panelCount ?? await new Promise(resolve => {
     panel.addEventListener('close', () => resolve(null), {once:true});
     form.onsubmit = event => {
       event.preventDefault();
@@ -135,6 +169,7 @@ void (async function exportProject() {
   if (expected === null) return;
   form.remove();
   start.remove();
+  if (!panel.open) panel.showModal();
   close.focus();
   meter.hidden = false;
   heading.textContent = 'Backing up files';
@@ -315,7 +350,7 @@ void (async function exportProject() {
   try {
     status.textContent = 'Looking up the project in your workspace.';
     const {org, path, name, info} = await findProject();
-    status.textContent = String(name);
+    status.textContent = String(name) + ' · ' + expected + ' expected';
     const records = new Map();
     const issues = [];
     for (const source of ['docs', 'files']) {

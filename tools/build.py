@@ -16,7 +16,7 @@ button,textarea{{font:inherit}}textarea{{width:100%;height:5rem}}h1{{line-height
 <h1>Claude Project Knowledge Exporter</h1>
 <p>Drag this link to the bookmarks bar. If upgrading, replace the previous bookmark.</p>
 <a id="export" href="{escape(href, quote=True)}">Back up Claude project</a>
-<p>Open your project on claude.ai and click the bookmark. Enter the file count shown in Context and choose <b>Start backup</b>.
+<p>Open your project on claude.ai and click the bookmark. The backup starts using the file count shown in Context. If the count is unclear, enter it when prompted.
 When the archive is ready, choose <b>Download ZIP</b>.</p>
 <details><summary>Copy the bookmark address manually</summary><p>Create a bookmark and use this entire address as its URL.</p>
 <textarea readonly aria-label="Bookmark address"></textarea></details>

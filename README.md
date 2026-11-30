@@ -7,7 +7,7 @@ Back up the Context files from a classic Claude project at `claude.ai/project/<u
 1. Download [the offline installer](https://github.com/yaniv-golan/claude-project-knowledge-exporter/releases/latest/download/index.html) and open the downloaded HTML file in your browser. You can also open `index.html` directly from a local checkout.
 2. Drag **Back up Claude project** to your bookmarks bar. The page also includes the bookmark address for manual installation.
    If upgrading, replace your old bookmark. Each bookmark stores its own copy of the exporter.
-3. Open your project's main page on claude.ai. Click the bookmark, enter the file count displayed in **Context**, and choose **Start backup**. The centered dialog shows the current stage, filename, and processed count. Cancel or Escape stops the operation.
+3. Open your project's main page on claude.ai. Click the bookmark. The backup starts automatically when the exporter finds one clear count in the visible **Context** header. If the page hides the count or shows conflicting totals, enter the expected count and choose **Start backup**. The centered dialog shows the current stage, filename, and processed count. Cancel or Escape stops the operation.
 4. Wait for the results in the dialog. Expand the issue list for a partial backup. Choose **Download ZIP** and let your browser finish saving. The dialog keeps the download link available until you close it. A partial ZIP can still contain recoverable files.
 5. In the saved ZIP, open `manifest.json` and compare the inventory with the Context list. Each item's outputs have a path, representation, byte length and SHA-256 digest. The optional local verifier checks the ZIP, counts and payload hashes with Python 3.
 
