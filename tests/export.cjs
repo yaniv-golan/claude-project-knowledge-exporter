@@ -98,7 +98,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
   if (scenario === 'ambiguous') await snapshot('fallback');
   if (scenario === 'cancel') {
     await dialog.getByRole('button',{name:'Cancel'}).click();
-    await dialog.waitFor({state:'detached'});
+    await page.locator('dialog').waitFor({state:'detached'});
     assert.equal(requests.length,0);
     assert.equal(await page.locator('dialog').count(),0);
   } else {
@@ -122,7 +122,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
       if (capture) await snapshot('progress-dark');
       if (scenario === 'cancel-running') {
         await page.keyboard.press('Escape');
-        await dialog.waitFor({state:'detached'});
+        await page.locator('dialog').waitFor({state:'detached'});
         resume();
         await page.getByRole('button',{name:'View files'}).click();
         await page.close();
@@ -151,7 +151,7 @@ async function run(browser, bookmark, temp, scenario, prefix = '/project/') {
     assert.equal(m.status,['normal','ambiguous'].includes(scenario) ? 'count-matched' : 'partial');
     const verify = () => execFileSync('python3',[path.join(root,'tools','verify.py'),zip,'--expected','57'],{stdio:'pipe'});
     await dialog.getByRole('button',{name:'Close'}).click();
-    await dialog.waitFor({state:'detached'});
+    await page.locator('dialog').waitFor({state:'detached'});
     await page.getByRole('button',{name:'View files'}).click();
     if (['normal','ambiguous'].includes(scenario)) {
       verify();
