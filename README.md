@@ -1,75 +1,48 @@
 # Claude Project Knowledge Exporter
 
-**Take your Claude Project Knowledge with you—in a few clicks.**
+Back up the Context files from a classic `https://claude.ai/project/<uuid>` project into one ZIP. The bookmarklet runs on demand in your signed-in Claude tab. This fork replaces the exporter originally published by [withLinda](https://github.com/withLinda/claude-project-knowledge-exporter).
 
-Claude Project Knowledge Exporter is a small tool you save to your browser's bookmarks bar. Click it on a Claude.ai Project to download that Project's knowledge as Markdown and JSON. Use the export as a backup, search it offline, move it to another tool, or keep it in Git.
+## Install and export
 
-[**Install the bookmarklet →**](https://withlinda.github.io/claude-project-knowledge-exporter/)
+1. Download [the offline installer](https://github.com/yaniv-golan/claude-project-knowledge-exporter/releases/latest/download/index.html) and open the downloaded HTML file in your browser. You can also open `index.html` directly from a local checkout.
+2. Drag **Back up Claude project** to your bookmarks bar. The page also includes the bookmark address for manual installation.
+3. Open your project's main page on claude.ai. Click the bookmark and enter the file count displayed in **Context**. Cancel stops the operation.
+4. Wait for the results in the dialog. Choose **Download ZIP** and let your browser finish saving. The dialog keeps the download link available until you close it. A partial ZIP can still contain recoverable files.
+5. In the saved ZIP, open `manifest.json` and compare the inventory with the Context list. Each item's outputs have a path, representation, byte length and SHA-256 digest. The optional local verifier checks the ZIP, counts and payload hashes with Python 3.
 
-No extension. No extra account. No developer console needed.
+```sh
+python3 tools/verify.py ~/Downloads/my-project-count-matched.zip --expected 57
+```
 
-> This tool exports **Project Knowledge**, not chats. To export chats, see [Export one conversation](https://github.com/withLinda/claude-conversation-exporter) or [Export all conversations in a project](https://github.com/withLinda/claude-project-conversations-exporter).
+The verifier exits unsuccessfully for a partial export, a damaged archive or a count mismatch. These hashes check consistency within the downloaded archive. To establish that a served file is byte-identical to a pre-upload original, compare its digest with that original.
 
-## Why use it?
+## What's inside
 
-- **Protect your work:** Save your knowledge documents before you change or remove them.
-- **Skip manual copying:** Export the whole knowledge collection in one run.
-- **Use the content anywhere:** Readable Markdown works well for notes and Git; JSON keeps structured data for scripts or migrations.
-
-## Export options
-
-| Option | Files | Best for |
-| --- | --- | --- |
-| **1 — Consolidated** | One Markdown file with all documents, plus JSON | Reading or searching one file |
-| **2 — Individual** | One Markdown file per document, plus JSON | Keeping documents separate |
-| **3 — Complete** | Both Markdown formats, plus JSON | The most complete export |
-
-JSON is included with every option. **Complete** is the default; pressing Cancel also selects it.
-
-## Features
-
-- Runs with one bookmark click after setup.
-- Finds the open Project and usually detects the organization ID automatically.
-- Creates safe filenames from the Project and document names.
-- Keeps document content and creation dates in Markdown.
-- Keeps available IDs and metadata in JSON.
-- Shows progress and completion messages inside Claude.
-
-> The exporter saves the text stored in Project Knowledge. It does not recreate an uploaded file in its original format, such as PDF or DOCX.
-
-## How to use it
-
-You need a modern Chrome, Edge, Firefox, or Safari browser, an active Claude login, and access to the Project.
-
-1. Open the [bookmarklet installer](https://withlinda.github.io/claude-project-knowledge-exporter/).
-2. Show your browser's bookmarks bar, then drag **Export Claude Project Knowledge** onto it.
-3. Open the Claude Project you want to export. Its URL must contain `/project/`.
-4. Click **Export Claude Project Knowledge** in your bookmarks bar.
-5. Enter `1`, `2`, or `3` to choose an export type.
-6. If asked, allow multiple downloads from `claude.ai`. Your files will appear in the Downloads folder.
-
-If dragging does not work, click **Copy bookmarklet code** on the installer. Create a new bookmark (or bookmark the installer page and edit it), then paste the copied code into the bookmark's URL or address field.
-
-<p align="center">
-  <img src="screenshots/choose_export_type.png" alt="Choose consolidated, individual, or complete export" width="48%">
-  <img src="screenshots/downloaded_files.png" alt="Exported Markdown and JSON files in the browser download list" width="31%">
-</p>
-
-## Privacy
-
-The tool runs inside your open Claude tab. It reads the Project information needed for the export, requests the knowledge from Claude's own API, and builds the files in your browser.
-
-This project has no backend and does not upload your export to a third party. You can review the code in [`claude_project_export_script.js`](claude_project_export_script.js).
-
-## Troubleshooting
-
-| Problem | What to do |
+| Member | Contents |
 | --- | --- |
-| Nothing happens | Confirm you are signed in and the URL contains `/project/`, then reload the page. |
-| Some files are missing | Allow multiple downloads from `claude.ai` and check your browser's download permissions. |
-| The tool asks for an organization ID | In browser developer tools, open **Application** (or **Storage**) → **Cookies** → `https://claude.ai`, then copy the value of `lastActiveOrg`. |
-| The name is wrong or an HTTP error appears | Open the main Project page, confirm you still have access, reload, and try again. |
+| `files/0001/…` | One numbered directory per inventory entry. Safe Unicode filenames and separate directories preserve the mapping even for duplicate names. The manifest keeps each exact API name. |
+| `served-file` output | Bytes obtained through Claude's file-content route or PDF route. The exporter checks available size and type metadata. |
+| `stored-text` output | The string stored for a recognized text document, encoded as UTF-8 with its original line breaks, without generated headings or footers. |
+| `extracted-text` output | A text representation of an upload or a document of uncertain original format. A text-only substitute marks the archive partial. |
+| `documents.json` | The document records returned by Claude, with their text and metadata. |
+| `overview.md` | A combined reading copy of available text entries. |
+| `manifest.json` | Expected and observed counts, project ID, members, checksums, and per-item or inventory problems. |
 
-Prefer a local install? Clone this repository, open [`index.html`](index.html), and drag the button from that page. Advanced users can also paste [`claude_project_export_script.js`](claude_project_export_script.js) into the browser console.
+The exporter reads both document and file inventories and follows recognized continuation fields. It checks the project ID on the owning workspace, compares counts with server metadata when supplied, and joins records only when identifiers agree. An unsupported response or an inaccessible original is reported in the manifest. Linked sources that Claude omits from both endpoints can only be detected by reconciliation with Context. Matching counts alone cannot prove matching identities.
 
-Ready to protect your Project Knowledge? [**Install the bookmarklet →**](https://withlinda.github.io/claude-project-knowledge-exporter/)
+This version targets classic projects. Newer projects opened under `/code` use a different interface. Chat history, memory, instructions, and scheduled tasks are outside the scope of a Context backup. The archive is assembled in browser memory using uncompressed ZIP32, so very large projects can exceed browser or ZIP limits. If the API changes or Claude blocks a download or redirect, check the partial manifest.
+
+## Privacy and installation integrity
+
+All API requests are same-origin GETs to Claude. The script uses the browser's normal authenticated session, verifies project ownership via metadata, and builds the download locally. It does not read cookie values or browser storage, inject network hooks, load external code, write to Claude, or log private content. Retain the downloaded installer if you want to keep using that version. The archive itself contains your private project data in unencrypted form.
+
+## Development
+
+Edit `claude_project_export_script.js` and regenerate the offline installer. The bookmark carries that exact script, URL-encoded. The generation check catches drift.
+
+```sh
+python3 tools/build.py
+python3 tools/build.py --check
+```
+
+Browser regression tests use Node.js, Playwright Chromium, Python 3 and unzip. Install Playwright in a development environment, then run `node tests/export.cjs`. Alternatively set `PLAYWRIGHT_PATH` to an installed Playwright module and `CHROME_BIN` to a Chromium executable. Tests intercept network requests, exercise the installable bookmark URL, save the real ZIP and verify its contents. No Claude login is needed.
